@@ -21,8 +21,11 @@ const els = {
   newChat: $('#new-chat'),
   status: $('#status'),
   statusText: $('#status-text'),
-  chatCount: $('#chat-count'),
   toggleSidebar: $('#toggle-sidebar'),
+  collapseSidebar: $('#collapse-sidebar'),
+  newChatTop: $('#new-chat-top'),
+  modelBtn: $('#model-btn'),
+  modelName: $('#model-name'),
   title: $('#chat-title'),
   systemBtn: $('#system-btn'),
   systemPanel: $('#system-panel'),
@@ -244,10 +247,19 @@ function openMenu(anchor, items) {
     }
     const b = h('button', `menu-item${it.danger ? ' danger' : ''}`);
     b.type = 'button';
-    b.setAttribute('role', 'menuitem');
+    b.setAttribute('role', it.checked === undefined ? 'menuitem' : 'menuitemradio');
+    if (it.checked !== undefined) b.setAttribute('aria-checked', String(it.checked));
     b.disabled = !!it.disabled;
     b.innerHTML = it.icon ? ICON[it.icon] : '';
-    b.append(h('span', '', it.label));
+    const text = h('span', 'menu-text');
+    text.append(h('span', 'menu-label', it.label));
+    if (it.sub) text.append(h('span', 'menu-sub', it.sub));
+    b.append(text);
+    if (it.checked) {
+      const check = h('span', 'menu-check');
+      check.innerHTML = ICON.check;
+      b.append(check);
+    }
     b.addEventListener('click', () => {
       closeMenu();
       it.onClick();
@@ -266,13 +278,15 @@ function openMenu(anchor, items) {
   els.menu.style.left = `${left}px`;
   els.menu.style.top = `${Math.max(8, top)}px`;
   menuAnchor = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
   anchor.closest('.chat-item')?.classList.add('menu-open');
-  els.menu.querySelector('button:not(:disabled)')?.focus();
+  (els.menu.querySelector('[aria-checked="true"]') || els.menu.querySelector('button:not(:disabled)'))?.focus();
 }
 
 function closeMenu() {
   if (els.menu.hidden) return;
   els.menu.hidden = true;
+  menuAnchor?.setAttribute('aria-expanded', 'false');
   menuAnchor?.closest('.chat-item')?.classList.remove('menu-open');
   menuAnchor = null;
 }
@@ -306,11 +320,10 @@ async function loadModels() {
   state.version = data.version || '';
   state.models = data.models || [];
 
-  els.status.classList.toggle('ok', state.online);
   els.status.classList.toggle('err', !state.online);
   els.statusText.textContent = state.online
-    ? `Ollama ${state.version} · ${state.models.length} model${state.models.length === 1 ? '' : 's'}`
-    : 'Ollama offline';
+    ? `Ollama ${state.version}, ${state.models.length} model${state.models.length === 1 ? '' : 's'}`
+    : 'Ollama is not running';
 
   populateModelSelect();
   if (state.current && !state.current.messages.length) renderThread();
@@ -322,7 +335,7 @@ function populateModelSelect() {
   els.model.innerHTML = '';
   for (const m of state.models) {
     const opt = h('option', '', m.name);
-    opt.title = [m.parameterSize, fmtSize(m.size)].filter(Boolean).join(' · ');
+    opt.title = [m.parameterSize, fmtSize(m.size)].filter(Boolean).join(', ');
     opt.value = m.name;
     els.model.append(opt);
   }
@@ -335,8 +348,36 @@ function populateModelSelect() {
   const pick = modelInfo(wanted) ? wanted : state.models[0]?.name || '';
   els.model.value = pick;
   if (chat && !chat.messages.length) chat.model = pick;
+  updateModelButton();
   updateThinkToggle();
   updateComposer();
+}
+
+function updateModelButton() {
+  const name = els.model.value;
+  els.modelName.textContent = name || (state.online ? 'No models installed' : 'Ollama is not running');
+  const info = modelInfo(name);
+  els.modelBtn.title = info ? [info.parameterSize, fmtSize(info.size)].filter(Boolean).join(', ') : 'Switch model';
+}
+
+function selectModel(name) {
+  if (name === els.model.value) return;
+  els.model.value = name;
+  els.model.dispatchEvent(new Event('change'));
+}
+
+function openModelMenu() {
+  const items = state.models.map((m) => ({
+    label: m.name,
+    sub: [m.parameterSize, fmtSize(m.size), m.capabilities?.includes('thinking') ? 'can think' : ''].filter(Boolean).join(', '),
+    checked: m.name === els.model.value,
+    onClick: () => selectModel(m.name),
+  }));
+  if (!items.length) {
+    items.push({ label: state.online ? 'No models installed' : 'Ollama is not running', disabled: true, onClick() {} });
+  }
+  items.push('-', { label: 'Refresh model list', icon: 'retry', onClick: loadModels });
+  openMenu(els.modelBtn, items);
 }
 
 function updateThinkToggle() {
@@ -359,9 +400,7 @@ async function loadList() {
 function renderList() {
   closeMenu();
   els.list.innerHTML = '';
-  const n = state.chats.length;
-  els.chatCount.textContent = listQuery ? `${n} found` : `${n} chat${n === 1 ? '' : 's'}`;
-  if (!n) {
+  if (!state.chats.length) {
     els.list.append(h('div', 'list-empty', listQuery ? 'No chats match.' : 'No saved chats yet.'));
     return;
   }
@@ -589,22 +628,31 @@ async function addFiles(files) {
   }
 }
 
+// The same card is used in the composer tray and above sent messages.
+function fillAttachment(el, c) {
+  el.classList.add('attachment');
+  const icon = h('span', 'att-icon');
+  icon.innerHTML = ICON[KIND_ICON[c.kind]] || ICON.file;
+  const body = h('span', 'att-body');
+  body.append(h('span', 'att-name', c.label), h('span', 'att-sub', `${formatTokens(estimateTokens(c.text))} tokens`));
+  el.append(icon, body);
+  return el;
+}
+
 function renderTray() {
   els.tray.innerHTML = '';
   els.tray.hidden = !state.tray.length;
   for (const c of state.tray) {
-    const chip = h('span', 'chip');
-    chip.title = c.text.length > 400 ? `${c.text.slice(0, 400)}…` : c.text;
-    chip.innerHTML = ICON[KIND_ICON[c.kind]];
-    chip.append(h('span', 'chip-label', c.label), h('span', 'chip-size', formatTokens(estimateTokens(c.text))));
-    const x = iconButton('x', `Remove ${c.label}`, () => {
+    const card = fillAttachment(h('div'), c);
+    card.title = c.text.length > 400 ? `${c.text.slice(0, 400)}…` : c.text;
+    const remove = iconButton('x', `Remove ${c.label}`, () => {
       state.tray = state.tray.filter((t) => t !== c);
       renderTray();
       els.input.focus();
     });
-    x.className = 'chip-x';
-    chip.append(x);
-    els.tray.append(chip);
+    remove.className = 'att-remove';
+    card.append(remove);
+    els.tray.append(card);
   }
   updateComposer();
 }
@@ -613,9 +661,8 @@ function contextList(items) {
   const wrap = h('div', 'msg-context');
   for (const c of items) {
     const d = h('details', 'ctx-item');
-    const s = h('summary');
-    s.innerHTML = ICON[KIND_ICON[c.kind]] || '';
-    s.append(h('span', 'ctx-label', c.label), h('span', 'ctx-size', `${formatTokens(estimateTokens(c.text))} tokens`));
+    const s = fillAttachment(h('summary'), c);
+    s.title = 'Show what was attached';
     const preview = c.text.length > 20000 ? `${c.text.slice(0, 20000)}\n…` : c.text;
     d.append(s, h('pre', 'ctx-text', preview));
     wrap.append(d);
@@ -648,7 +695,7 @@ async function refreshPicker() {
     const list = await api(`/api/chats${q ? `?q=${encodeURIComponent(q)}` : ''}`).catch(() => []);
     items = list.map((c) => ({
       title: c.title,
-      sub: `${groupLabel(c.updatedAt)}${c.model ? ` · ${c.model}` : ''}`,
+      sub: `${groupLabel(c.updatedAt)}${c.model ? `, ${c.model}` : ''}`,
       run: () => addChatToContext(c.id),
     }));
   } else {
@@ -753,13 +800,7 @@ function emptyState() {
     p.append('Pull one first, for example ', h('code', '', 'ollama pull llama3.2'));
     box.append(p);
   } else {
-    box.append(h('h1', '', 'How can I help?'));
-    const info = modelInfo(els.model.value);
-    if (info) {
-      const p = h('p');
-      p.append(h('span', 'model-name', [info.name, info.parameterSize].filter(Boolean).join(' · ')));
-      box.append(p);
-    }
+    box.append(h('h1', '', 'What are you working on?'));
   }
   return box;
 }
@@ -861,7 +902,7 @@ function updateAssistant(el, chat, msg, index) {
   if (msg.content) {
     renderMarkdown(body, msg.content, !streaming);
   } else {
-    body.innerHTML = streaming && !msg.thinking ? '<span class="typing"><i></i><i></i><i></i></span>' : '';
+    body.innerHTML = streaming && !msg.thinking ? '<span class="caret" aria-label="Writing"></span>' : '';
   }
 
   error.hidden = !msg.error;
@@ -888,13 +929,16 @@ function updateAssistant(el, chat, msg, index) {
     );
   }
   const s = msg.stats || {};
-  const meta = [
+  const meta = h('span', 'meta');
+  for (const part of [
     msg.model,
-    s.tps ? `${s.tps.toFixed(1)} tok/s` : '',
+    s.tps ? `${s.tps.toFixed(1)} tokens/s` : '',
     s.seconds ? fmtSec(s.seconds) : '',
-    msg.stopped ? 'stopped' : '',
-  ].filter(Boolean).join(' · ');
-  metaRow.append(actions, h('span', 'meta', meta));
+    msg.stopped ? 'Stopped' : '',
+  ]) {
+    if (part) meta.append(h('span', '', part));
+  }
+  metaRow.append(actions, meta);
 }
 
 let pending = new Set();
@@ -1181,9 +1225,12 @@ window.addEventListener('drop', (e) => {
   addFiles([...e.dataTransfer.files]);
 });
 
+els.modelBtn.addEventListener('click', openModelMenu);
+
 els.model.addEventListener('change', () => {
   store.set('model', els.model.value);
   state.current.model = els.model.value;
+  updateModelButton();
   updateThinkToggle();
   updateComposer();
   if (!state.current.messages.length) renderThread();
@@ -1256,8 +1303,15 @@ els.search.addEventListener('input', () => {
 });
 
 els.newChat.addEventListener('click', newChat);
+els.newChatTop.addEventListener('click', newChat);
 els.toggleSidebar.addEventListener('click', toggleSidebar);
-els.messages.addEventListener('click', () => els.app.classList.remove('sidebar-open'));
+els.collapseSidebar.addEventListener('click', toggleSidebar);
+// On phones the sidebar slides over the page; tapping outside it closes it.
+els.main.addEventListener('click', (e) => {
+  if (els.app.classList.contains('sidebar-open') && !e.target.closest('#toggle-sidebar')) {
+    els.app.classList.remove('sidebar-open');
+  }
+});
 els.messages.addEventListener('scroll', () => {
   updateJump();
   closeMenu();
