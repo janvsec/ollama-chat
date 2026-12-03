@@ -2,7 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_NUM_CTX,
+  DEFAULT_SETTINGS,
   buildMessages,
+  contextLimit,
+  normalizeSettings,
+  requestOptions,
   chatToMarkdown,
   chatToText,
   formatTokens,
@@ -94,4 +98,40 @@ test('formatTokens, safeFilename and groupLabel', () => {
   assert.equal(groupLabel('2026-05-20T10:00:00', now), 'Previous 30 days');
   assert.equal(groupLabel('2025-01-05T10:00:00', now), 'January 2025');
   assert.equal(groupLabel('nonsense', now), 'Older');
+});
+
+test('normalizeSettings keeps valid values and drops the rest', () => {
+  assert.deepEqual(normalizeSettings(), DEFAULT_SETTINGS);
+  assert.deepEqual(normalizeSettings({ numCtx: 16384, numPredict: 8192, temperature: 0.7 }), {
+    numCtx: 16384,
+    numPredict: 8192,
+    temperature: 0.7,
+  });
+  assert.deepEqual(normalizeSettings({ numCtx: '16384', numPredict: -5, temperature: 9 }), DEFAULT_SETTINGS);
+  assert.equal(normalizeSettings({ temperature: 0 }).temperature, 0);
+});
+
+test('requestOptions sends only what the user set, plus auto context when needed', () => {
+  const short = [{ content: 'hi' }];
+  assert.deepEqual(requestOptions(DEFAULT_SETTINGS, short, 131072).options, {});
+
+  const set = { numCtx: 16384, numPredict: 8192, temperature: 0.2 };
+  assert.deepEqual(requestOptions(set, short, 131072).options, { num_ctx: 16384, num_predict: 8192, temperature: 0.2 });
+
+  // a fixed window larger than the model supports is capped
+  const capped = requestOptions({ numCtx: 65536 }, short, 8192);
+  assert.equal(capped.options.num_ctx, 8192);
+  assert.equal(capped.limit, 8192);
+  assert.equal(capped.fixed, true);
+
+  // auto still grows for long chats
+  const long = [{ content: 'x'.repeat(40_000) }];
+  assert.ok(requestOptions(DEFAULT_SETTINGS, long, 131072).options.num_ctx > DEFAULT_NUM_CTX);
+});
+
+test('contextLimit follows the setting, the model and the auto cap', () => {
+  assert.equal(contextLimit(DEFAULT_SETTINGS, 131072), 32768);
+  assert.equal(contextLimit(DEFAULT_SETTINGS, 8192), 8192);
+  assert.equal(contextLimit({ numCtx: 65536 }, 131072), 65536);
+  assert.equal(contextLimit({ numCtx: 65536 }, 0), 65536);
 });

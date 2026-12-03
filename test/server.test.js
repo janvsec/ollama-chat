@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isLocalHost, isLocalOrigin } from '../lib/server.js';
+import { isLocalHost, isLocalOrigin, pickOptions } from '../lib/server.js';
 
 test('only local Host headers are accepted', () => {
   for (const host of ['localhost', 'localhost:3737', '127.0.0.1:3737', '[::1]:3737']) assert.ok(isLocalHost(host), host);
@@ -15,4 +15,17 @@ test('only local origins may write', () => {
   for (const origin of ['null', 'https://evil.example', 'file://', 'chrome-extension://abc', 'not a url']) {
     assert.ok(!isLocalOrigin(origin), origin);
   }
+});
+
+test('pickOptions only passes known options within range', () => {
+  assert.equal(pickOptions(undefined), undefined);
+  assert.equal(pickOptions({}), undefined);
+  assert.deepEqual(pickOptions({ num_ctx: 16384, num_predict: 8192, temperature: 0.7 }), {
+    num_ctx: 16384,
+    num_predict: 8192,
+    temperature: 0.7,
+  });
+  assert.deepEqual(pickOptions({ num_predict: -1 }), { num_predict: -1 });
+  assert.equal(pickOptions({ num_ctx: 100, num_predict: 0, temperature: 3, seed: 1, num_gpu: 99 }), undefined);
+  assert.equal(pickOptions({ num_ctx: '16384' }), undefined);
 });

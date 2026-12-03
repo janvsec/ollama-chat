@@ -55,6 +55,42 @@ export function pickNumCtx(messages, modelMax = 0) {
   return { numCtx, needed, limit };
 }
 
+// ---------- user settings (Settings dialog) ----------
+
+// 0 / null mean "leave it to Ollama or to the automatic choice".
+export const DEFAULT_SETTINGS = Object.freeze({ numCtx: 0, numPredict: 0, temperature: null });
+
+const intIn = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : 0);
+
+export function normalizeSettings(s = {}) {
+  const t = s?.temperature;
+  return {
+    numCtx: intIn(s?.numCtx, 512, 1_048_576),
+    numPredict: intIn(s?.numPredict, 1, 1_000_000),
+    temperature: typeof t === 'number' && Number.isFinite(t) && t >= 0 && t <= 2 ? t : null,
+  };
+}
+
+// How many tokens the model will read for one request.
+export function contextLimit(settings, modelMax = 0) {
+  const { numCtx } = normalizeSettings(settings);
+  if (numCtx) return modelMax ? Math.min(numCtx, modelMax) : numCtx;
+  return Math.min(modelMax || MAX_AUTO_NUM_CTX, MAX_AUTO_NUM_CTX);
+}
+
+// The Ollama "options" object for a chat request.
+export function requestOptions(settings, messages, modelMax = 0) {
+  const s = normalizeSettings(settings);
+  const auto = pickNumCtx(messages, modelMax);
+  const limit = contextLimit(s, modelMax);
+  const options = {};
+  const numCtx = s.numCtx ? limit : auto.numCtx;
+  if (numCtx) options.num_ctx = numCtx;
+  if (s.numPredict) options.num_predict = s.numPredict;
+  if (s.temperature !== null) options.temperature = s.temperature;
+  return { options, needed: auto.needed, limit, fixed: !!s.numCtx };
+}
+
 const quote = (text) => text.split('\n').map((l) => `> ${l}`).join('\n');
 
 export function chatToMarkdown(chat) {

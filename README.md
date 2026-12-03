@@ -23,6 +23,12 @@ There is no build step, no account and no telemetry. The server is one small Nod
 - **↑** in an empty message box steps back through every prompt you have sent, like a terminal. **+ → Insert an earlier prompt** lets you search them.
 - Ollama's default context window is small. When a conversation needs more room, the app raises it automatically, up to 32k tokens or the model's own limit, and tells you if something will still be cut off.
 
+**Settings** (sidebar → Settings, or Ctrl+,)
+- **Context window** (`num_ctx`): Auto, or a fixed size from 4,096 to 131,072 tokens. It is capped at what the model supports.
+- **Max response length** (`num_predict`): no limit, which is Ollama's default, or 1,024 to 16,384 tokens. Answers that hit the limit are marked as such.
+- **Temperature**: the model's default, or a value from 0 to 1.5.
+- Settings apply to every chat from the next reply on, and are kept in the browser.
+
 **History**
 - Every chat is saved as a JSON file in `data/chats/`.
 - The sidebar groups chats by date, and pinned chats stay on top. Search looks at titles and message text.
@@ -56,6 +62,7 @@ On Windows you can double-click `start.bat` instead. It installs the packages th
 | Esc | Stop the reply, close a menu |
 | Ctrl+K | New chat |
 | Ctrl+Shift+S | Show or hide the sidebar |
+| Ctrl+, | Settings |
 
 You can also start typing anywhere on the page and the text goes into the message box.
 

@@ -31,7 +31,13 @@
         </label>
       </div>
       <nav id="chat-list" class="chat-list" aria-label="Chat history"></nav>
-      <div class="side-foot" id="status"><span id="status-text">Connecting to Ollama…</span></div>
+      <div class="side-foot">
+        <button id="settings-btn" class="side-row" type="button" title="Settings (Ctrl+,)">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 6h7M14.5 6h2M3.5 14h2M9.5 14h7"/><circle cx="12.5" cy="6" r="2"/><circle cx="7.5" cy="14" r="2"/></svg>
+          <span>Settings</span>
+        </button>
+        <div class="side-status" id="status"><span id="status-text">Connecting to Ollama…</span></div>
+      </div>
     </aside>
 
     <main class="main" id="main">
@@ -49,7 +55,7 @@
         <select id="model-select" hidden aria-hidden="true" tabindex="-1"></select>
         <input id="chat-title" class="chat-title" value="New chat" spellcheck="false" aria-label="Chat title" title="Rename chat">
         <button id="system-btn" class="icon-btn" type="button" title="System prompt for this chat" aria-label="System prompt">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 6h7M14.5 6h2M3.5 14h2M9.5 14h7"/><circle cx="12.5" cy="6" r="2"/><circle cx="7.5" cy="14" r="2"/></svg>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h5.5L15.5 7.5V16a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 16V5A1.5 1.5 0 0 1 6 3.5z"/><path d="M7.5 10.5h5M7.5 13.5h3.5"/></svg>
         </button>
         <button id="menu-btn" class="icon-btn" type="button" title="Chat options" aria-label="Chat options" aria-haspopup="menu">
           <svg viewBox="0 0 20 20"><circle cx="5" cy="10" r="1.4" fill="currentColor"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/></svg>
@@ -107,6 +113,67 @@
         </button>
       </div>
       <div id="picker-list" class="picker-list" role="listbox"></div>
+    </div>
+  </dialog>
+
+  <dialog id="settings" class="settings" aria-labelledby="settings-title">
+    <div class="settings-head">
+      <h2 id="settings-title">Settings</h2>
+      <button id="settings-close" class="icon-btn" type="button" aria-label="Close settings">
+        <svg viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="settings-body">
+      <div class="setting">
+        <div class="setting-text">
+          <label for="set-num-ctx">Context window</label>
+          <p>How many tokens of the chat the model reads at once. Bigger windows remember more but use more memory. Auto grows it as a chat gets longer, up to 32,768.</p>
+          <p class="setting-note" id="ctx-note"></p>
+        </div>
+        <select id="set-num-ctx" class="select">
+          <option value="0">Auto</option>
+          <option value="4096">4,096</option>
+          <option value="8192">8,192</option>
+          <option value="16384">16,384</option>
+          <option value="32768">32,768</option>
+          <option value="65536">65,536</option>
+          <option value="131072">131,072</option>
+        </select>
+      </div>
+      <div class="setting">
+        <div class="setting-text">
+          <label for="set-num-predict">Max response length</label>
+          <p>The longest answer the model may write, in tokens. Ollama sets no limit by default, so pick a number only if you want shorter answers.</p>
+        </div>
+        <select id="set-num-predict" class="select">
+          <option value="0">No limit</option>
+          <option value="1024">1,024</option>
+          <option value="2048">2,048</option>
+          <option value="4096">4,096</option>
+          <option value="8192">8,192</option>
+          <option value="16384">16,384</option>
+        </select>
+      </div>
+      <div class="setting">
+        <div class="setting-text">
+          <label for="set-temperature">Temperature</label>
+          <p>Lower gives focused, repeatable answers. Higher gives more varied ones.</p>
+        </div>
+        <select id="set-temperature" class="select">
+          <option value="">Model default</option>
+          <option value="0">0</option>
+          <option value="0.2">0.2</option>
+          <option value="0.5">0.5</option>
+          <option value="0.8">0.8</option>
+          <option value="1">1.0</option>
+          <option value="1.2">1.2</option>
+          <option value="1.5">1.5</option>
+        </select>
+      </div>
+    </div>
+    <div class="settings-foot">
+      <p>Changes apply to the next reply in every chat. A new context window reloads the model, so that reply starts a bit slower.</p>
+      <button id="settings-reset" class="btn" type="button">Reset to defaults</button>
     </div>
   </dialog>
 

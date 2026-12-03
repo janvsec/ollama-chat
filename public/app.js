@@ -1,12 +1,14 @@
 import {
-  MAX_AUTO_NUM_CTX,
+  DEFAULT_SETTINGS,
   buildMessages,
   chatToMarkdown,
   chatToText,
   estimateTokens,
   formatTokens,
+  contextLimit,
   groupLabel,
-  pickNumCtx,
+  normalizeSettings,
+  requestOptions,
   safeFilename,
   splitThink,
 } from './core.js';
@@ -52,6 +54,14 @@ const els = {
   fileInput: $('#file-input'),
   drop: $('#drop-overlay'),
   toast: $('#toast'),
+  settingsBtn: $('#settings-btn'),
+  settings: $('#settings'),
+  settingsClose: $('#settings-close'),
+  settingsReset: $('#settings-reset'),
+  setNumCtx: $('#set-num-ctx'),
+  setNumPredict: $('#set-num-predict'),
+  setTemperature: $('#set-temperature'),
+  ctxNote: $('#ctx-note'),
 };
 
 const store = {
@@ -83,6 +93,7 @@ const state = {
   tray: [], // context waiting to be sent with the next message
   prompts: [], // earlier prompts, newest first
   recall: -1,
+  settings: normalizeSettings(store.get('settings', DEFAULT_SETTINGS)),
 };
 
 const msgEls = new WeakMap();
@@ -95,6 +106,7 @@ const ICON = {
   copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/>'),
   check: svg('<path d="M3 8.5 6.5 12 13 4.5" stroke-width="1.6"/>'),
   retry: svg('<path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v2.8h-2.8"/>'),
+  sliders: svg('<path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/>'),
   edit: svg('<path d="M10.5 2.5 13.5 5.5 6 13H3v-3z"/>'),
   trash: svg('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>'),
   pin: svg('<path d="M6 2.5h4M6.5 2.5v4L4.5 9.5h7l-2-3v-4M8 9.5v4"/>'),
@@ -307,7 +319,7 @@ els.list.addEventListener('scroll', closeMenu);
 // ---------- models & status ----------
 
 const modelInfo = (name) => state.models.find((m) => m.name === name);
-const modelLimit = (name) => Math.min(modelInfo(name)?.contextLength || MAX_AUTO_NUM_CTX, MAX_AUTO_NUM_CTX);
+const modelLimit = (name) => contextLimit(state.settings, modelInfo(name)?.contextLength);
 
 async function loadModels() {
   let data;
@@ -376,7 +388,11 @@ function openModelMenu() {
   if (!items.length) {
     items.push({ label: state.online ? 'No models installed' : 'Ollama is not running', disabled: true, onClick() {} });
   }
-  items.push('-', { label: 'Refresh model list', icon: 'retry', onClick: loadModels });
+  items.push(
+    '-',
+    { label: 'Model settings', icon: 'sliders', onClick: openSettings },
+    { label: 'Refresh model list', icon: 'retry', onClick: loadModels },
+  );
   openMenu(els.modelBtn, items);
 }
 
@@ -935,6 +951,7 @@ function updateAssistant(el, chat, msg, index) {
     s.tps ? `${s.tps.toFixed(1)} tokens/s` : '',
     s.seconds ? fmtSec(s.seconds) : '',
     msg.stopped ? 'Stopped' : '',
+    msg.cutOff ? 'Reached the max response length' : '',
   ]) {
     if (part) meta.append(h('span', '', part));
   }
@@ -1026,10 +1043,13 @@ async function streamReply(chat) {
   const info = modelInfo(chat.model);
   const payload = { model: chat.model, messages };
   if (info?.capabilities?.includes('thinking')) payload.think = els.think.checked;
-  const { numCtx, needed, limit } = pickNumCtx(messages, info?.contextLength);
-  if (numCtx) payload.options = { num_ctx: numCtx };
+  const { options, needed, limit, fixed } = requestOptions(state.settings, messages, info?.contextLength);
+  if (Object.keys(options).length) payload.options = options;
   if (needed > limit) {
-    toast(`This request is about ${formatTokens(needed)} tokens. The model reads ${formatTokens(limit)}, so the oldest part is cut off.`);
+    toast(
+      `This request is about ${formatTokens(needed)} tokens but the model reads ${formatTokens(limit)}, so the oldest part is cut off.` +
+        (fixed && limit < (info?.contextLength || Infinity) ? ' You can raise the context window in Settings.' : ''),
+    );
   }
 
   let raw = '';
@@ -1081,6 +1101,7 @@ async function streamReply(chat) {
           msg.content = split.content;
         }
         if (data.done) {
+          if (data.done_reason === 'length') msg.cutOff = true;
           const evalSec = (data.eval_duration || 0) / 1e9;
           msg.stats = {
             tokens: data.eval_count || 0,
@@ -1306,6 +1327,55 @@ els.newChat.addEventListener('click', newChat);
 els.newChatTop.addEventListener('click', newChat);
 els.toggleSidebar.addEventListener('click', toggleSidebar);
 els.collapseSidebar.addEventListener('click', toggleSidebar);
+
+// ---------- settings ----------
+
+const fmtInt = (n) => n.toLocaleString('en-US');
+
+function renderSettings() {
+  const s = state.settings;
+  els.setNumCtx.value = String(s.numCtx);
+  els.setNumPredict.value = String(s.numPredict);
+  els.setTemperature.value = s.temperature === null ? '' : String(s.temperature);
+
+  const info = modelInfo(els.model.value);
+  const max = info?.contextLength;
+  let note = '';
+  if (info && max) {
+    note = `${info.name} supports up to ${fmtInt(max)} tokens.`;
+    if (s.numCtx > max) note += ` Your setting is capped at ${fmtInt(max)} for this model.`;
+  }
+  els.ctxNote.textContent = note;
+  els.ctxNote.hidden = !note;
+}
+
+function saveSettings(next) {
+  state.settings = normalizeSettings(next);
+  store.set('settings', state.settings);
+  renderSettings();
+  updateComposer();
+}
+
+function openSettings() {
+  closeMenu();
+  renderSettings();
+  els.settings.showModal();
+  els.setNumCtx.focus();
+}
+
+els.settingsBtn.addEventListener('click', openSettings);
+els.settingsClose.addEventListener('click', () => els.settings.close());
+els.settings.addEventListener('click', (e) => {
+  if (e.target === els.settings) els.settings.close();
+});
+els.settings.addEventListener('close', () => els.input.focus());
+els.settingsReset.addEventListener('click', () => saveSettings(DEFAULT_SETTINGS));
+els.setNumCtx.addEventListener('change', () => saveSettings({ ...state.settings, numCtx: Number(els.setNumCtx.value) }));
+els.setNumPredict.addEventListener('change', () => saveSettings({ ...state.settings, numPredict: Number(els.setNumPredict.value) }));
+els.setTemperature.addEventListener('change', () => {
+  const v = els.setTemperature.value;
+  saveSettings({ ...state.settings, temperature: v === '' ? null : Number(v) });
+});
 // On phones the sidebar slides over the page; tapping outside it closes it.
 els.main.addEventListener('click', (e) => {
   if (els.app.classList.contains('sidebar-open') && !e.target.closest('#toggle-sidebar')) {
@@ -1319,9 +1389,14 @@ els.messages.addEventListener('scroll', () => {
 els.jump.addEventListener('click', () => els.messages.scrollTo({ top: els.messages.scrollHeight, behavior: 'smooth' }));
 
 document.addEventListener('keydown', (e) => {
-  if (els.picker.open) return;
+  if (els.picker.open || els.settings.open) return;
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
+  if (mod && !e.shiftKey && e.key === ',') {
+    e.preventDefault();
+    openSettings();
+    return;
+  }
   if (mod && !e.shiftKey && key === 'k') {
     e.preventDefault();
     newChat();
