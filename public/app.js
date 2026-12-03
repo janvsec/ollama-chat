@@ -1,26 +1,54 @@
+import {
+  MAX_AUTO_NUM_CTX,
+  buildMessages,
+  chatToMarkdown,
+  chatToText,
+  estimateTokens,
+  formatTokens,
+  groupLabel,
+  pickNumCtx,
+  safeFilename,
+  splitThink,
+} from './core.js';
+
 const $ = (sel) => document.querySelector(sel);
 
 const els = {
   app: $('#app'),
+  main: $('#main'),
   list: $('#chat-list'),
   search: $('#search'),
   newChat: $('#new-chat'),
   status: $('#status'),
   statusText: $('#status-text'),
   chatCount: $('#chat-count'),
+  toggleSidebar: $('#toggle-sidebar'),
   title: $('#chat-title'),
   systemBtn: $('#system-btn'),
   systemPanel: $('#system-panel'),
   systemInput: $('#system-input'),
+  menuBtn: $('#menu-btn'),
   messages: $('#messages'),
   thread: $('#thread'),
+  jump: $('#jump'),
   composer: $('#composer'),
+  tray: $('#context-tray'),
   input: $('#input'),
+  attach: $('#attach-btn'),
   model: $('#model-select'),
   thinkToggle: $('#think-toggle'),
   think: $('#think-input'),
+  ctxMeter: $('#ctx-meter'),
   send: $('#send-btn'),
-  toggleSidebar: $('#toggle-sidebar'),
+  menu: $('#menu'),
+  picker: $('#picker'),
+  pickerTitle: $('#picker-title'),
+  pickerClose: $('#picker-close'),
+  pickerSearch: $('#picker-search'),
+  pickerList: $('#picker-list'),
+  fileInput: $('#file-input'),
+  drop: $('#drop-overlay'),
+  toast: $('#toast'),
 };
 
 const store = {
@@ -33,7 +61,11 @@ const store = {
     }
   },
   set(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ }
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // storage unavailable
+    }
   },
 };
 
@@ -42,22 +74,40 @@ const state = {
   version: '',
   models: [],
   chats: [],
-  cache: new Map(),
+  cache: new Map(), // id -> full chat
   current: null,
   gens: new Map(), // chatId -> { msg, controller }
+  tray: [], // context waiting to be sent with the next message
+  prompts: [], // earlier prompts, newest first
+  recall: -1,
 };
 
 const msgEls = new WeakMap();
+const MAX_FILE_BYTES = 1024 * 1024;
+
+const svg = (body) =>
+  `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 
 const ICON = {
-  copy: '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>',
-  check: '<svg viewBox="0 0 16 16"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  retry: '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v2.8h-2.8" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  edit: '<svg viewBox="0 0 16 16"><path d="M10.5 2.5 13.5 5.5 6 13H3v-3z" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linejoin="round"/></svg>',
-  trash: '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/>'),
+  check: svg('<path d="M3 8.5 6.5 12 13 4.5" stroke-width="1.6"/>'),
+  retry: svg('<path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v2.8h-2.8"/>'),
+  edit: svg('<path d="M10.5 2.5 13.5 5.5 6 13H3v-3z"/>'),
+  trash: svg('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>'),
+  pin: svg('<path d="M6 2.5h4M6.5 2.5v4L4.5 9.5h7l-2-3v-4M8 9.5v4"/>'),
+  branch: svg('<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 2.5-3 3-6 4.2"/>'),
+  context: svg('<path d="M9.5 2.5H4.5a1.5 1.5 0 0 0-1.5 1.5v8a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5V6z"/><path d="M8 7.5v4M6 9.5h4"/>'),
+  file: svg('<path d="M9.5 2.5H4.5a1.5 1.5 0 0 0-1.5 1.5v8a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5V6z"/><path d="M9.5 2.5V6H13M5.5 9h5M5.5 11h3"/>'),
+  chat: svg('<path d="M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H7l-3 2.5V11a1.5 1.5 0 0 1-1.5-1.5z"/>'),
+  message: svg('<path d="M3 4h10M3 7h10M3 10h6"/>'),
+  prompt: svg('<path d="M3 4.5 6 7.5l-3 3M8 11.5h5"/>'),
+  download: svg('<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/>'),
+  x: svg('<path d="M4 4l8 8M12 4l-8 8" stroke-width="1.6"/>'),
+  more: '<svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/></svg>',
 };
+const KIND_ICON = { chat: 'chat', message: 'message', file: 'file' };
 
-// ---------- helpers ----------
+// ---------- small helpers ----------
 
 function h(tag, className, text) {
   const el = document.createElement(tag);
@@ -76,25 +126,47 @@ function iconButton(icon, title, onClick) {
   return b;
 }
 
+let toastTimer = 0;
+function toast(text) {
+  els.toast.textContent = text;
+  els.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2200);
+}
+
 async function copyText(text, button) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
+    toast('Could not copy. The browser blocked clipboard access.');
     return;
   }
-  if (!button) return;
-  if (button.classList.contains('icon-btn')) {
+  if (button?.classList.contains('icon-btn')) {
     button.innerHTML = ICON.check;
     setTimeout(() => { button.innerHTML = ICON.copy; }, 1200);
-  } else {
+  } else if (button) {
     const label = button.textContent;
     button.textContent = 'Copied';
     setTimeout(() => { button.textContent = label; }, 1200);
+  } else {
+    toast('Copied to clipboard');
   }
+}
+
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = h('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 const fmtSec = (s) => (s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`);
 const fmtSize = (bytes) => (bytes ? `${(bytes / 1e9).toFixed(1)} GB` : '');
+const now = () => new Date().toISOString();
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -104,6 +176,21 @@ async function api(path, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
+}
+
+function autoResize(ta) {
+  ta.style.height = 'auto';
+  const max = parseFloat(getComputedStyle(ta).maxHeight) || Infinity;
+  ta.style.height = Math.min(ta.scrollHeight, max) + 'px';
+  ta.style.overflowY = ta.scrollHeight > max ? 'auto' : 'hidden';
+}
+
+function setInput(text) {
+  els.input.value = text;
+  autoResize(els.input);
+  updateComposer();
+  els.input.focus();
+  els.input.setSelectionRange(text.length, text.length);
 }
 
 // ---------- markdown ----------
@@ -136,20 +223,77 @@ function renderMarkdown(el, text, final) {
       } else if (final) {
         hljs.highlightElement(code);
       }
-    } catch { /* leave unhighlighted */ }
+    } catch {
+      // leave it unhighlighted
+    }
   });
 }
 
-// Some models put their reasoning inline as <think>…</think> instead of a separate field.
-function splitThink(raw) {
-  const m = raw.match(/^\s*<think>([\s\S]*?)(<\/think>|$)/);
-  if (!m) return { thinking: '', content: raw, open: false };
-  return { thinking: m[1].trim(), content: raw.slice(m[0].length).replace(/^\s+/, ''), open: !m[2] };
+// ---------- menu ----------
+
+let menuAnchor = null;
+
+function openMenu(anchor, items) {
+  if (!els.menu.hidden && menuAnchor === anchor) return closeMenu();
+  closeMenu();
+  els.menu.innerHTML = '';
+  for (const it of items) {
+    if (it === '-') {
+      els.menu.append(h('div', 'menu-sep'));
+      continue;
+    }
+    const b = h('button', `menu-item${it.danger ? ' danger' : ''}`);
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.disabled = !!it.disabled;
+    b.innerHTML = it.icon ? ICON[it.icon] : '';
+    b.append(h('span', '', it.label));
+    b.addEventListener('click', () => {
+      closeMenu();
+      it.onClick();
+    });
+    els.menu.append(b);
+  }
+  els.menu.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const mw = els.menu.offsetWidth;
+  const mh = els.menu.offsetHeight;
+  // Open towards the middle of the screen: left-aligned for anchors on the left, right-aligned otherwise.
+  let left = r.left < innerWidth / 2 ? r.left : r.right - mw;
+  left = Math.max(8, Math.min(left, innerWidth - mw - 8));
+  let top = r.bottom + 4;
+  if (top + mh > innerHeight - 8) top = r.top - mh - 4;
+  els.menu.style.left = `${left}px`;
+  els.menu.style.top = `${Math.max(8, top)}px`;
+  menuAnchor = anchor;
+  anchor.closest('.chat-item')?.classList.add('menu-open');
+  els.menu.querySelector('button:not(:disabled)')?.focus();
 }
+
+function closeMenu() {
+  if (els.menu.hidden) return;
+  els.menu.hidden = true;
+  menuAnchor?.closest('.chat-item')?.classList.remove('menu-open');
+  menuAnchor = null;
+}
+
+els.menu.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  const items = [...els.menu.querySelectorAll('button:not(:disabled)')];
+  const i = items.indexOf(document.activeElement);
+  items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!els.menu.hidden && !els.menu.contains(e.target) && !menuAnchor?.contains(e.target)) closeMenu();
+});
+window.addEventListener('resize', closeMenu);
+els.list.addEventListener('scroll', closeMenu);
 
 // ---------- models & status ----------
 
 const modelInfo = (name) => state.models.find((m) => m.name === name);
+const modelLimit = (name) => Math.min(modelInfo(name)?.contextLength || MAX_AUTO_NUM_CTX, MAX_AUTO_NUM_CTX);
 
 async function loadModels() {
   let data;
@@ -177,7 +321,8 @@ function populateModelSelect() {
   const wanted = chat?.model || store.get('model', '');
   els.model.innerHTML = '';
   for (const m of state.models) {
-    const opt = h('option', '', [m.name, m.parameterSize, fmtSize(m.size)].filter(Boolean).join('  ·  '));
+    const opt = h('option', '', m.name);
+    opt.title = [m.parameterSize, fmtSize(m.size)].filter(Boolean).join(' · ');
     opt.value = m.name;
     els.model.append(opt);
   }
@@ -195,8 +340,7 @@ function populateModelSelect() {
 }
 
 function updateThinkToggle() {
-  const info = modelInfo(els.model.value);
-  els.thinkToggle.hidden = !info?.capabilities?.includes('thinking');
+  els.thinkToggle.hidden = !modelInfo(els.model.value)?.capabilities?.includes('thinking');
 }
 
 // ---------- chat list ----------
@@ -212,49 +356,56 @@ async function loadList() {
   renderList();
 }
 
-function groupLabel(iso) {
-  const d = new Date(iso);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const diff = Math.round((today - day) / 864e5);
-  if (diff <= 0) return 'Today';
-  if (diff === 1) return 'Yesterday';
-  if (diff < 7) return 'Previous 7 days';
-  if (diff < 30) return 'Previous 30 days';
-  return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-}
-
 function renderList() {
+  closeMenu();
   els.list.innerHTML = '';
-  els.chatCount.textContent = listQuery ? `${state.chats.length} found` : `${state.chats.length} chat${state.chats.length === 1 ? '' : 's'}`;
-  if (!state.chats.length) {
+  const n = state.chats.length;
+  els.chatCount.textContent = listQuery ? `${n} found` : `${n} chat${n === 1 ? '' : 's'}`;
+  if (!n) {
     els.list.append(h('div', 'list-empty', listQuery ? 'No chats match.' : 'No saved chats yet.'));
     return;
   }
+  const pinned = state.chats.filter((c) => c.pinned);
+  const rest = state.chats.filter((c) => !c.pinned);
+  if (pinned.length) {
+    els.list.append(h('div', 'group-label', 'Pinned'));
+    pinned.forEach((c) => els.list.append(chatItem(c)));
+  }
   let lastGroup = '';
-  for (const c of state.chats) {
+  for (const c of rest) {
     const group = groupLabel(c.updatedAt);
     if (group !== lastGroup) {
       els.list.append(h('div', 'group-label', group));
       lastGroup = group;
     }
-    const item = h('div', 'chat-item');
-    item.tabIndex = 0;
-    item.title = c.title;
-    if (state.current?.id === c.id) item.classList.add('active');
-    item.append(h('span', 'title', c.title));
-    if (state.gens.has(c.id)) item.append(h('span', 'spinner'));
-    const del = iconButton('trash', 'Delete chat', (e) => {
-      e.stopPropagation();
-      deleteChat(c.id, c.title);
-    });
-    del.classList.add('del');
-    item.append(del);
-    item.addEventListener('click', () => openChat(c.id));
-    item.addEventListener('keydown', (e) => { if (e.key === 'Enter') openChat(c.id); });
-    els.list.append(item);
+    els.list.append(chatItem(c));
   }
+}
+
+function chatItem(c) {
+  const item = h('div', 'chat-item');
+  item.tabIndex = 0;
+  item.title = c.title;
+  if (state.current?.id === c.id) item.classList.add('active');
+  item.append(h('span', 'title', c.title));
+  if (state.gens.has(c.id)) item.append(h('span', 'spinner'));
+  const more = iconButton('more', 'Chat options', (e) => {
+    e.stopPropagation();
+    openMenu(more, [
+      { label: c.pinned ? 'Unpin' : 'Pin to top', icon: 'pin', onClick: () => setPinned(c.id, !c.pinned) },
+      { label: 'Rename', icon: 'edit', onClick: () => renameChat(c.id) },
+      { label: 'Use as context', icon: 'context', onClick: () => addChatToContext(c.id) },
+      '-',
+      { label: 'Delete', icon: 'trash', danger: true, onClick: () => deleteChat(c.id, c.title) },
+    ]);
+  });
+  more.classList.add('item-more');
+  item.append(more);
+  item.addEventListener('click', () => openChat(c.id));
+  item.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target === item) openChat(c.id);
+  });
+  return item;
 }
 
 // ---------- chats ----------
@@ -265,24 +416,31 @@ function newChat() {
     title: 'New chat',
     model: els.model.value || store.get('model', ''),
     system: '',
-    createdAt: new Date().toISOString(),
+    pinned: false,
+    createdAt: now(),
     messages: [],
     saved: false,
   };
   showChat();
 }
 
-async function openChat(id) {
+async function getChat(id) {
   let chat = state.cache.get(id);
-  if (!chat) {
-    try {
-      chat = { ...(await api(`/api/chats/${id}`)), saved: true };
-    } catch {
-      loadList();
-      return;
-    }
-    state.cache.set(id, chat);
+  if (chat) return chat;
+  try {
+    chat = { ...(await api(`/api/chats/${id}`)), saved: true };
+  } catch {
+    toast('That chat could not be loaded.');
+    loadList();
+    return null;
   }
+  state.cache.set(id, chat);
+  return chat;
+}
+
+async function openChat(id) {
+  const chat = await getChat(id);
+  if (!chat) return;
   state.current = chat;
   showChat();
 }
@@ -300,45 +458,272 @@ function showChat() {
   els.input.focus();
 }
 
-async function saveChat(chat) {
+// Saves run one after another per chat, so an older save never overwrites a newer one.
+const saveQueue = new Map();
+
+function saveChat(chat, { touch = true } = {}) {
   state.cache.set(chat.id, chat);
-  try {
-    await api(`/api/chats/${chat.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        title: chat.title,
-        model: chat.model,
-        system: chat.system,
-        createdAt: chat.createdAt,
-        messages: chat.messages,
-      }),
-    });
-    chat.saved = true;
-  } catch (err) {
-    console.error('Could not save chat', err);
-  }
-  loadList();
+  const run = async () => {
+    try {
+      const saved = await api(`/api/chats/${chat.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: chat.title,
+          model: chat.model,
+          system: chat.system,
+          pinned: chat.pinned,
+          createdAt: chat.createdAt,
+          updatedAt: chat.updatedAt,
+          touch,
+          messages: chat.messages,
+        }),
+      });
+      chat.saved = true;
+      chat.updatedAt = saved.updatedAt;
+    } catch (err) {
+      toast(`Could not save the chat: ${err.message}`);
+    }
+  };
+  const p = (saveQueue.get(chat.id) || Promise.resolve()).then(run);
+  saveQueue.set(chat.id, p);
+  p.then(() => {
+    if (saveQueue.get(chat.id) === p) saveQueue.delete(chat.id);
+    loadList();
+  });
+  return p;
+}
+
+async function setPinned(id, pinned) {
+  const chat = await getChat(id);
+  if (!chat) return;
+  chat.pinned = pinned;
+  await saveChat(chat, { touch: false });
+  toast(pinned ? 'Pinned to the top' : 'Unpinned');
+}
+
+async function renameChat(id) {
+  if (state.current?.id !== id) await openChat(id);
+  els.title.focus();
+  els.title.select();
 }
 
 async function deleteChat(id, title) {
-  if (!confirm(`Delete "${title}"?`)) return;
+  if (!confirm(`Delete "${title}"? This cannot be undone.`)) return;
   state.gens.get(id)?.controller.abort();
-  await api(`/api/chats/${id}`, { method: 'DELETE' }).catch(() => {});
+  try {
+    await api(`/api/chats/${id}`, { method: 'DELETE' });
+  } catch (err) {
+    toast(`Could not delete: ${err.message}`);
+    return;
+  }
   state.cache.delete(id);
+  state.prompts = state.prompts.filter((p) => p.chatId !== id);
   if (state.current?.id === id) newChat();
-  else loadList();
+  loadList();
 }
+
+async function branchFrom(chat, index) {
+  const copy = {
+    id: crypto.randomUUID(),
+    title: `${chat.title} (branch)`.slice(0, 200),
+    model: chat.model,
+    system: chat.system,
+    pinned: false,
+    createdAt: now(),
+    messages: structuredClone(chat.messages.slice(0, index + 1)),
+    saved: false,
+  };
+  state.current = copy;
+  showChat();
+  await saveChat(copy);
+  toast('Branched into a new chat');
+}
+
+// ---------- context tray ----------
+
+function chatContext(chat) {
+  return { kind: 'chat', key: `c:${chat.id}`, label: `Chat "${chat.title}"`, text: chatToText(chat) };
+}
+
+function messageContext(chat, msg) {
+  return {
+    kind: 'message',
+    key: `m:${chat.id}:${chat.messages.indexOf(msg)}`,
+    label: `${msg.role === 'user' ? 'Prompt' : 'Response'} from "${chat.title}"`,
+    text: msg.content,
+  };
+}
+
+function addToTray(item) {
+  if (!item.text?.trim()) return toast('There is nothing to add.');
+  if (state.tray.some((c) => c.key === item.key)) return toast('Already added.');
+  state.tray.push(item);
+  renderTray();
+  toast('Added. It will be sent with your next message.');
+  els.input.focus();
+}
+
+async function addChatToContext(id) {
+  const chat = await getChat(id);
+  if (chat) addToTray(chatContext(chat));
+}
+
+async function addFiles(files) {
+  for (const file of files) {
+    if (file.size > MAX_FILE_BYTES) {
+      toast(`${file.name} is larger than 1 MB.`);
+      continue;
+    }
+    let text;
+    try {
+      text = await file.text();
+    } catch {
+      toast(`Could not read ${file.name}.`);
+      continue;
+    }
+    if (text.includes('\u0000')) {
+      toast(`${file.name} is not a text file.`);
+      continue;
+    }
+    addToTray({ kind: 'file', key: `f:${file.name}:${file.size}:${file.lastModified}`, label: `File ${file.name}`, text });
+  }
+}
+
+function renderTray() {
+  els.tray.innerHTML = '';
+  els.tray.hidden = !state.tray.length;
+  for (const c of state.tray) {
+    const chip = h('span', 'chip');
+    chip.title = c.text.length > 400 ? `${c.text.slice(0, 400)}…` : c.text;
+    chip.innerHTML = ICON[KIND_ICON[c.kind]];
+    chip.append(h('span', 'chip-label', c.label), h('span', 'chip-size', formatTokens(estimateTokens(c.text))));
+    const x = iconButton('x', `Remove ${c.label}`, () => {
+      state.tray = state.tray.filter((t) => t !== c);
+      renderTray();
+      els.input.focus();
+    });
+    x.className = 'chip-x';
+    chip.append(x);
+    els.tray.append(chip);
+  }
+  updateComposer();
+}
+
+function contextList(items) {
+  const wrap = h('div', 'msg-context');
+  for (const c of items) {
+    const d = h('details', 'ctx-item');
+    const s = h('summary');
+    s.innerHTML = ICON[KIND_ICON[c.kind]] || '';
+    s.append(h('span', 'ctx-label', c.label), h('span', 'ctx-size', `${formatTokens(estimateTokens(c.text))} tokens`));
+    const preview = c.text.length > 20000 ? `${c.text.slice(0, 20000)}\n…` : c.text;
+    d.append(s, h('pre', 'ctx-text', preview));
+    wrap.append(d);
+  }
+  return wrap;
+}
+
+// ---------- picker (previous chats / prompts) ----------
+
+let pickerMode = '';
+let pickerItems = [];
+let pickerIndex = 0;
+let pickerToken = 0;
+
+function openPicker(mode) {
+  pickerMode = mode;
+  els.pickerTitle.textContent = mode === 'chats' ? 'Add a previous chat as context' : 'Insert an earlier prompt';
+  els.pickerSearch.placeholder = mode === 'chats' ? 'Search chats' : 'Search your prompts';
+  els.pickerSearch.value = '';
+  els.picker.showModal();
+  els.pickerSearch.focus();
+  refreshPicker();
+}
+
+async function refreshPicker() {
+  const token = ++pickerToken;
+  const q = els.pickerSearch.value.trim();
+  let items;
+  if (pickerMode === 'chats') {
+    const list = await api(`/api/chats${q ? `?q=${encodeURIComponent(q)}` : ''}`).catch(() => []);
+    items = list.map((c) => ({
+      title: c.title,
+      sub: `${groupLabel(c.updatedAt)}${c.model ? ` · ${c.model}` : ''}`,
+      run: () => addChatToContext(c.id),
+    }));
+  } else {
+    const lower = q.toLowerCase();
+    items = state.prompts
+      .filter((p) => !lower || p.text.toLowerCase().includes(lower))
+      .slice(0, 150)
+      .map((p) => ({ title: p.text, sub: p.chatTitle, run: () => setInput(p.text) }));
+  }
+  if (token !== pickerToken) return;
+  pickerItems = items;
+  pickerIndex = 0;
+  renderPicker();
+}
+
+function renderPicker() {
+  els.pickerList.innerHTML = '';
+  if (!pickerItems.length) {
+    els.pickerList.append(h('div', 'picker-empty', pickerMode === 'chats' ? 'No chats found.' : 'No prompts found.'));
+    return;
+  }
+  pickerItems.forEach((it, i) => {
+    const b = h('button', `picker-item${i === pickerIndex ? ' selected' : ''}`);
+    b.type = 'button';
+    b.setAttribute('role', 'option');
+    b.append(h('div', 'picker-title', it.title));
+    if (it.sub) b.append(h('div', 'picker-sub', it.sub));
+    b.addEventListener('click', () => choosePicker(i));
+    els.pickerList.append(b);
+  });
+}
+
+function choosePicker(i) {
+  const it = pickerItems[i];
+  if (!it) return;
+  els.picker.close();
+  it.run();
+}
+
+let pickerTimer = 0;
+els.pickerSearch.addEventListener('input', () => {
+  clearTimeout(pickerTimer);
+  pickerTimer = setTimeout(refreshPicker, 150);
+});
+els.pickerSearch.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!pickerItems.length) return;
+    pickerIndex = (pickerIndex + (e.key === 'ArrowDown' ? 1 : -1) + pickerItems.length) % pickerItems.length;
+    els.pickerList.querySelectorAll('.picker-item').forEach((b, i) => b.classList.toggle('selected', i === pickerIndex));
+    els.pickerList.children[pickerIndex]?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    choosePicker(pickerIndex);
+  }
+});
+els.pickerClose.addEventListener('click', () => els.picker.close());
+els.picker.addEventListener('click', (e) => {
+  if (e.target === els.picker) els.picker.close();
+});
+els.picker.addEventListener('close', () => els.input.focus());
 
 // ---------- thread rendering ----------
 
 const nearBottom = () => els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight < 90;
 const scrollToBottom = () => { els.messages.scrollTop = els.messages.scrollHeight; };
 
-function renderThread() {
+function renderThread({ keepScroll = false } = {}) {
   const chat = state.current;
+  const top = els.messages.scrollTop;
   els.thread.innerHTML = '';
+  els.main.classList.toggle('is-empty', !chat.messages.length);
   if (!chat.messages.length) {
     els.thread.append(emptyState());
+    els.jump.hidden = true;
     return;
   }
   chat.messages.forEach((msg, i) => {
@@ -346,7 +731,9 @@ function renderThread() {
     msgEls.set(msg, el);
     els.thread.append(el);
   });
-  scrollToBottom();
+  if (keepScroll) els.messages.scrollTop = top;
+  else scrollToBottom();
+  updateJump();
 }
 
 function emptyState() {
@@ -363,28 +750,79 @@ function emptyState() {
   } else if (!state.models.length) {
     box.append(h('h1', '', 'No models installed'));
     const p = h('p');
-    p.append('Pull one first, e.g. ', h('code', '', 'ollama pull llama3.2'));
+    p.append('Pull one first, for example ', h('code', '', 'ollama pull llama3.2'));
     box.append(p);
   } else {
-    box.append(h('h1', '', 'New chat'));
-    const p = h('p');
-    p.append('Talking to ', h('span', 'model-name', els.model.value));
-    box.append(p);
+    box.append(h('h1', '', 'How can I help?'));
+    const info = modelInfo(els.model.value);
+    if (info) {
+      const p = h('p');
+      p.append(h('span', 'model-name', [info.name, info.parameterSize].filter(Boolean).join(' · ')));
+      box.append(p);
+    }
   }
   return box;
 }
 
 function userEl(chat, msg, index) {
   const el = h('div', 'msg user');
-  el.append(h('div', 'bubble', msg.content));
+  if (msg.context?.length) el.append(contextList(msg.context));
+  const bubble = h('div', 'bubble', msg.content);
   const actions = h('div', 'msg-actions');
   actions.append(iconButton('copy', 'Copy', (e) => copyText(msg.content, e.currentTarget)));
-  const lastUser = chat.messages.map((m) => m.role).lastIndexOf('user');
-  if (index === lastUser && !state.gens.has(chat.id)) {
-    actions.append(iconButton('edit', 'Edit and resend', () => editMessage(chat, index)));
+  if (!state.gens.has(chat.id)) {
+    actions.append(iconButton('edit', 'Edit and resend', () => startEdit(chat, index, el, bubble, actions)));
   }
-  el.append(actions);
+  actions.append(iconButton('context', 'Use as context', () => addToTray(messageContext(chat, msg))));
+  el.append(bubble, actions);
   return el;
+}
+
+function startEdit(chat, index, el, bubble, actions) {
+  if (state.gens.has(chat.id)) return;
+  const msg = chat.messages[index];
+  const box = h('div', 'edit-box');
+  const ta = h('textarea');
+  ta.rows = 1;
+  ta.value = msg.content;
+  const row = h('div', 'edit-row');
+  const hint = h('span', 'edit-hint', index < chat.messages.length - 2 ? 'Sending replaces this message and everything after it.' : '');
+  const cancel = h('button', 'btn', 'Cancel');
+  cancel.type = 'button';
+  const send = h('button', 'btn primary', 'Send');
+  send.type = 'button';
+  row.append(hint, cancel, send);
+  box.append(ta, row);
+  bubble.replaceWith(box);
+  actions.remove();
+  el.classList.add('editing');
+
+  const close = () => renderThread({ keepScroll: true });
+  const submit = () => {
+    const text = ta.value.trim();
+    if (!text || state.gens.has(chat.id)) return;
+    chat.messages.splice(index);
+    chat.messages.push({ role: 'user', content: text, createdAt: now(), ...(msg.context ? { context: msg.context } : {}) });
+    rememberPrompt(chat, text);
+    renderThread();
+    saveChat(chat);
+    streamReply(chat);
+  };
+  cancel.addEventListener('click', close);
+  send.addEventListener('click', submit);
+  ta.addEventListener('input', () => autoResize(ta));
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      submit();
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      close();
+    }
+  });
+  autoResize(ta);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 
 function assistantEl(chat, msg, index) {
@@ -407,6 +845,7 @@ function updateAssistant(el, chat, msg, index) {
   const { think, summary, thinkText, body, error, metaRow } = el._parts;
   const streaming = state.gens.get(chat.id)?.msg === msg;
   const isLast = index === chat.messages.length - 1;
+  el.classList.toggle('last', isLast);
 
   think.hidden = !msg.thinking;
   if (msg.thinking) {
@@ -438,38 +877,49 @@ function updateAssistant(el, chat, msg, index) {
   }
 
   metaRow.innerHTML = '';
-  if (!streaming) {
-    const actions = h('div', 'msg-actions');
-    if (msg.content) actions.append(iconButton('copy', 'Copy', (e) => copyText(msg.content, e.currentTarget)));
-    if (isLast && !msg.error) actions.append(iconButton('retry', 'Regenerate', () => regenerate(chat)));
-    const s = msg.stats || {};
-    const meta = [
-      msg.model,
-      s.tps ? `${s.tps.toFixed(1)} tok/s` : '',
-      s.seconds ? fmtSec(s.seconds) : '',
-      msg.stopped ? 'stopped' : '',
-    ].filter(Boolean).join(' · ');
-    metaRow.append(actions, h('span', 'meta', meta));
+  if (streaming) return;
+  const actions = h('div', 'msg-actions');
+  if (msg.content) actions.append(iconButton('copy', 'Copy response', (e) => copyText(msg.content, e.currentTarget)));
+  if (isLast && !msg.error) actions.append(iconButton('retry', 'Regenerate', () => regenerate(chat)));
+  if (msg.content) {
+    actions.append(
+      iconButton('context', 'Use as context', () => addToTray(messageContext(chat, msg))),
+      iconButton('branch', 'Branch into a new chat from here', () => branchFrom(chat, index)),
+    );
   }
+  const s = msg.stats || {};
+  const meta = [
+    msg.model,
+    s.tps ? `${s.tps.toFixed(1)} tok/s` : '',
+    s.seconds ? fmtSec(s.seconds) : '',
+    msg.stopped ? 'stopped' : '',
+  ].filter(Boolean).join(' · ');
+  metaRow.append(actions, h('span', 'meta', meta));
 }
 
 let pending = new Set();
 let frame = 0;
 
-function scheduleUpdate(chat, msg) {
-  pending.add({ chat, msg });
+function scheduleUpdate(msg) {
+  pending.add(msg);
   if (frame) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
     const stick = nearBottom();
-    for (const { chat: c, msg: m } of pending) {
-      if (c !== state.current) continue;
+    const chat = state.current;
+    for (const m of pending) {
       const el = msgEls.get(m);
-      if (el) updateAssistant(el, c, m, c.messages.indexOf(m));
+      const i = chat.messages.indexOf(m);
+      if (el && i >= 0) updateAssistant(el, chat, m, i);
     }
     pending = new Set();
     if (stick) scrollToBottom();
+    updateJump();
   });
+}
+
+function updateJump() {
+  els.jump.hidden = !state.current.messages.length || nearBottom();
 }
 
 // ---------- sending ----------
@@ -480,14 +930,20 @@ function updateComposer() {
   els.send.setAttribute('aria-label', generating ? 'Stop' : 'Send');
   els.send.title = generating ? 'Stop (Esc)' : 'Send (Enter)';
   els.send.disabled = !generating && (!els.input.value.trim() || !els.model.value || !state.online);
+
+  const tokens = state.tray.reduce((n, c) => n + estimateTokens(c.text), 0);
+  els.ctxMeter.hidden = !tokens;
+  if (tokens) {
+    const limit = modelLimit(els.model.value);
+    els.ctxMeter.textContent = `${formatTokens(tokens)} tokens of context`;
+    els.ctxMeter.classList.toggle('warn', tokens > limit * 0.8);
+    els.ctxMeter.title = `${els.model.value} reads about ${formatTokens(limit)} tokens per request in this app.`;
+  }
 }
 
-function autoResize() {
-  const ta = els.input;
-  ta.style.height = 'auto';
-  const max = parseFloat(getComputedStyle(ta).maxHeight);
-  ta.style.height = Math.min(ta.scrollHeight, max) + 'px';
-  ta.style.overflowY = ta.scrollHeight > max ? 'auto' : 'hidden';
+function rememberPrompt(chat, text) {
+  state.prompts = [{ text, chatId: chat.id, chatTitle: chat.title }, ...state.prompts.filter((p) => p.text.trim() !== text.trim())];
+  state.recall = -1;
 }
 
 async function sendMessage() {
@@ -500,16 +956,20 @@ async function sendMessage() {
     chat.title = text.replace(/\s+/g, ' ').slice(0, 60);
     els.title.value = chat.title;
   }
-  chat.messages.push({ role: 'user', content: text });
+  const context = state.tray.map(({ kind, label, text: t }) => ({ kind, label, text: t }));
+  chat.messages.push({ role: 'user', content: text, createdAt: now(), ...(context.length ? { context } : {}) });
+  state.tray = [];
+  renderTray();
+  rememberPrompt(chat, text);
   els.input.value = '';
-  autoResize();
+  autoResize(els.input);
   renderThread();
   saveChat(chat);
   await streamReply(chat);
 }
 
 async function streamReply(chat) {
-  const msg = { role: 'assistant', content: '', model: chat.model };
+  const msg = { role: 'assistant', content: '', model: chat.model, createdAt: now() };
   chat.messages.push(msg);
   const controller = new AbortController();
   state.gens.set(chat.id, { msg, controller });
@@ -518,15 +978,15 @@ async function streamReply(chat) {
   updateComposer();
   renderList();
 
-  const history = chat.messages
-    .slice(0, -1)
-    .filter((m) => m.content)
-    .map((m) => ({ role: m.role, content: m.content }));
-  const payload = {
-    model: chat.model,
-    messages: chat.system?.trim() ? [{ role: 'system', content: chat.system.trim() }, ...history] : history,
-  };
-  if (modelInfo(chat.model)?.capabilities?.includes('thinking')) payload.think = els.think.checked;
+  const messages = buildMessages(chat, chat.messages.length - 1);
+  const info = modelInfo(chat.model);
+  const payload = { model: chat.model, messages };
+  if (info?.capabilities?.includes('thinking')) payload.think = els.think.checked;
+  const { numCtx, needed, limit } = pickNumCtx(messages, info?.contextLength);
+  if (numCtx) payload.options = { num_ctx: numCtx };
+  if (needed > limit) {
+    toast(`This request is about ${formatTokens(needed)} tokens. The model reads ${formatTokens(limit)}, so the oldest part is cut off.`);
+  }
 
   let raw = '';
   let thinkStart = 0;
@@ -585,7 +1045,7 @@ async function streamReply(chat) {
             ...(thinkStart ? { thinkSeconds: ((thinkEnd || performance.now()) - thinkStart) / 1000 } : {}),
           };
         }
-        scheduleUpdate(chat, msg);
+        if (chat === state.current) scheduleUpdate(msg);
       }
     }
   } catch (err) {
@@ -595,7 +1055,7 @@ async function streamReply(chat) {
     if (thinkStart && !msg.stats) msg.stats = { thinkSeconds: ((thinkEnd || performance.now()) - thinkStart) / 1000 };
     state.gens.delete(chat.id);
     if (chat === state.current) {
-      renderThread();
+      renderThread({ keepScroll: !nearBottom() });
       els.input.focus();
     }
     updateComposer();
@@ -615,16 +1075,27 @@ function regenerate(chat) {
   streamReply(chat);
 }
 
-function editMessage(chat, index) {
-  els.input.value = chat.messages[index].content;
-  chat.messages.splice(index);
-  renderThread();
-  saveChat(chat);
-  autoResize();
-  updateComposer();
-  els.input.focus();
-  els.input.setSelectionRange(els.input.value.length, els.input.value.length);
+function copyLastResponse() {
+  const last = [...state.current.messages].reverse().find((m) => m.role === 'assistant' && m.content);
+  if (last) copyText(last.content);
+  else toast('No response to copy yet.');
 }
+
+// ---------- sidebar ----------
+
+const narrow = () => matchMedia('(max-width: 760px)').matches;
+
+function toggleSidebar() {
+  if (narrow()) {
+    els.app.classList.toggle('sidebar-open');
+    return;
+  }
+  const collapsed = !els.app.classList.contains('sidebar-collapsed');
+  els.app.classList.toggle('sidebar-collapsed', collapsed);
+  store.set('sidebarCollapsed', collapsed);
+}
+
+els.app.classList.toggle('sidebar-collapsed', store.get('sidebarCollapsed', false));
 
 // ---------- events ----------
 
@@ -635,7 +1106,8 @@ els.composer.addEventListener('submit', (e) => {
 });
 
 els.input.addEventListener('input', () => {
-  autoResize();
+  state.recall = -1;
+  autoResize(els.input);
   updateComposer();
 });
 
@@ -643,7 +1115,70 @@ els.input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     if (!state.gens.has(state.current.id)) sendMessage();
+    return;
   }
+  // Arrow up/down in an empty box walks through earlier prompts, like a terminal.
+  if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    const ta = els.input;
+    const recalling = state.recall >= 0 && ta.value === state.prompts[state.recall]?.text;
+    if (e.key === 'ArrowUp' && (ta.value === '' || recalling)) {
+      if (recalling && ta.value.slice(0, ta.selectionStart).includes('\n')) return;
+      const next = state.prompts[state.recall + 1];
+      if (!next) return;
+      e.preventDefault();
+      state.recall += 1;
+      setInput(next.text);
+    } else if (e.key === 'ArrowDown' && recalling) {
+      if (ta.value.slice(ta.selectionEnd).includes('\n')) return;
+      e.preventDefault();
+      state.recall -= 1;
+      setInput(state.recall >= 0 ? state.prompts[state.recall].text : '');
+    }
+  }
+});
+
+els.input.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) {
+    e.preventDefault();
+    addFiles(files);
+  }
+});
+
+els.attach.addEventListener('click', () => {
+  openMenu(els.attach, [
+    { label: 'Upload text files…', icon: 'file', onClick: () => els.fileInput.click() },
+    { label: 'Add a previous chat…', icon: 'chat', onClick: () => openPicker('chats') },
+    { label: 'Insert an earlier prompt…', icon: 'prompt', disabled: !state.prompts.length, onClick: () => openPicker('prompts') },
+  ]);
+});
+
+els.fileInput.addEventListener('change', () => {
+  addFiles([...els.fileInput.files]);
+  els.fileInput.value = '';
+});
+
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+window.addEventListener('dragenter', (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth += 1;
+  els.drop.hidden = false;
+});
+window.addEventListener('dragleave', (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) els.drop.hidden = true;
+});
+window.addEventListener('dragover', (e) => {
+  if (hasFiles(e)) e.preventDefault();
+});
+window.addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  els.drop.hidden = true;
+  addFiles([...e.dataTransfer.files]);
 });
 
 els.model.addEventListener('change', () => {
@@ -652,7 +1187,7 @@ els.model.addEventListener('change', () => {
   updateThinkToggle();
   updateComposer();
   if (!state.current.messages.length) renderThread();
-  else if (state.current.saved) saveChat(state.current);
+  else if (state.current.saved) saveChat(state.current, { touch: false });
 });
 
 els.think.checked = store.get('think', true);
@@ -661,6 +1196,7 @@ els.think.addEventListener('change', () => store.set('think', els.think.checked)
 els.title.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === 'Escape') {
     if (e.key === 'Escape') els.title.value = state.current.title;
+    e.stopPropagation();
     els.title.blur();
   }
 });
@@ -668,7 +1204,7 @@ els.title.addEventListener('change', () => {
   const chat = state.current;
   chat.title = els.title.value.trim().slice(0, 200) || 'New chat';
   els.title.value = chat.title;
-  if (chat.messages.length) saveChat(chat);
+  if (chat.messages.length) saveChat(chat, { touch: false });
 });
 
 els.systemBtn.addEventListener('click', () => {
@@ -682,7 +1218,32 @@ els.systemInput.addEventListener('input', () => {
   chat.system = els.systemInput.value;
   els.systemBtn.classList.toggle('active', !!chat.system.trim());
   clearTimeout(systemTimer);
-  if (chat.messages.length) systemTimer = setTimeout(() => saveChat(chat), 600);
+  if (chat.messages.length) systemTimer = setTimeout(() => saveChat(chat, { touch: false }), 600);
+});
+
+els.menuBtn.addEventListener('click', () => {
+  const chat = state.current;
+  const has = chat.messages.length > 0;
+  const name = safeFilename(chat.title);
+  openMenu(els.menuBtn, [
+    { label: chat.pinned ? 'Unpin' : 'Pin to top', icon: 'pin', disabled: !chat.saved, onClick: () => setPinned(chat.id, !chat.pinned) },
+    { label: 'Use chat as context', icon: 'context', disabled: !has, onClick: () => addToTray(chatContext(chat)) },
+    { label: 'Copy last response', icon: 'copy', disabled: !has, onClick: copyLastResponse },
+    { label: 'Copy chat as Markdown', icon: 'copy', disabled: !has, onClick: () => copyText(chatToMarkdown(chat)) },
+    '-',
+    { label: 'Download as Markdown', icon: 'download', disabled: !has, onClick: () => download(`${name}.md`, chatToMarkdown(chat), 'text/markdown') },
+    {
+      label: 'Download as JSON',
+      icon: 'download',
+      disabled: !has,
+      onClick: () => {
+        const { saved, ...data } = chat;
+        download(`${name}.json`, JSON.stringify(data, null, 2), 'application/json');
+      },
+    },
+    '-',
+    { label: 'Delete chat', icon: 'trash', danger: true, disabled: !chat.saved, onClick: () => deleteChat(chat.id, chat.title) },
+  ]);
 });
 
 let searchTimer = 0;
@@ -695,23 +1256,42 @@ els.search.addEventListener('input', () => {
 });
 
 els.newChat.addEventListener('click', newChat);
-els.toggleSidebar.addEventListener('click', () => els.app.classList.toggle('sidebar-open'));
+els.toggleSidebar.addEventListener('click', toggleSidebar);
 els.messages.addEventListener('click', () => els.app.classList.remove('sidebar-open'));
+els.messages.addEventListener('scroll', () => {
+  updateJump();
+  closeMenu();
+});
+els.jump.addEventListener('click', () => els.messages.scrollTo({ top: els.messages.scrollHeight, behavior: 'smooth' }));
 
 document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+  if (els.picker.open) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+  if (mod && !e.shiftKey && key === 'k') {
     e.preventDefault();
     newChat();
     return;
   }
-  if (e.key === 'Escape' && state.gens.has(state.current?.id)) {
-    stopGeneration();
+  if (mod && e.shiftKey && key === 's') {
+    e.preventDefault();
+    toggleSidebar();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (!els.menu.hidden) {
+      const anchor = menuAnchor;
+      closeMenu();
+      anchor?.focus();
+    } else if (state.gens.has(state.current?.id)) {
+      stopGeneration();
+    }
     return;
   }
   // Start typing anywhere to write a message.
   const t = e.target;
   const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable;
-  if (!typing && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) els.input.focus();
+  if (!typing && e.key.length === 1 && !mod && !e.altKey && els.menu.hidden) els.input.focus();
 });
 
 let lastModelCheck = 0;
@@ -724,5 +1304,9 @@ window.addEventListener('focus', () => {
 // ---------- start ----------
 
 newChat();
-await Promise.all([loadModels(), loadList()]);
+await Promise.all([
+  loadModels(),
+  loadList(),
+  api('/api/prompts').then((p) => { state.prompts = p; }).catch(() => {}),
+]);
 lastModelCheck = Date.now();
