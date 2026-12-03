@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ollama Chat</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2309090b'/%3E%3Cpath d='M9 11h14M9 16h14M9 21h9' stroke='%236366f1' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/vendor/inter/400.css">
+  <link rel="stylesheet" href="/vendor/inter/500.css">
+  <link rel="stylesheet" href="/vendor/inter/600.css">
+  <link rel="stylesheet" href="/vendor/jbmono/400.css">
+  <link rel="stylesheet" href="/vendor/hljs/styles/github-dark.min.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="pane-head">
+        <svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h10M3 8h10M3 11h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <span class="brand">Ollama Chat</span>
+        <button id="new-chat" class="icon-btn" title="New chat (Ctrl+K)" aria-label="New chat">
+          <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <input id="search" type="search" placeholder="Search chats" autocomplete="off" spellcheck="false">
+      </div>
+      <nav id="chat-list" class="chat-list" aria-label="Chat history"></nav>
+      <div class="statusbar">
+        <span class="status-pill" id="status"><span class="dot"></span><span id="status-text">Connecting…</span></span>
+        <span class="status-count" id="chat-count"></span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="pane-head main-head">
+        <button id="toggle-sidebar" class="icon-btn mobile-only" aria-label="Show chats">
+          <svg viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <input id="chat-title" class="chat-title" value="New chat" spellcheck="false" aria-label="Chat title">
+        <button id="system-btn" class="icon-btn" title="System prompt for this chat" aria-label="System prompt">
+          <svg viewBox="0 0 16 16"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="10" cy="4.5" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="6" cy="11.5" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>
+        </button>
+      </header>
+
+      <div id="system-panel" class="system-panel" hidden>
+        <label for="system-input">System prompt for this chat</label>
+        <textarea id="system-input" rows="3" placeholder="e.g. Answer briefly and in Slovak."></textarea>
+      </div>
+
+      <div id="messages" class="messages">
+        <div id="thread" class="thread"></div>
+      </div>
+
+      <div class="composer-wrap">
+        <form id="composer" class="composer" autocomplete="off">
+          <textarea id="input" rows="1" placeholder="Message Ollama…" spellcheck="true"></textarea>
+          <div class="composer-bar">
+            <select id="model-select" class="pill-select" aria-label="Model"></select>
+            <label id="think-toggle" class="toggle" title="Let the model think before answering" hidden>
+              <input type="checkbox" id="think-input"><span>Think</span>
+            </label>
+            <span class="spacer"></span>
+            <span class="hint">Enter to send · Shift+Enter new line</span>
+            <button type="submit" id="send-btn" class="send-btn" aria-label="Send">
+              <svg class="i-send" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+              <svg class="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></svg>
+            </button>
+          </div>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <script src="/vendor/marked/marked.umd.js"></script>
+  <script src="/vendor/dompurify/purify.min.js"></script>
+  <script src="/vendor/hljs/highlight.min.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
