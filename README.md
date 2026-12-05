@@ -1,6 +1,6 @@
-# Ollama Chat
+# ChatOLLM
 
-[![CI](https://github.com/janvsec/ollama-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/janvsec/ollama-chat/actions/workflows/ci.yml)
+[![CI](https://github.com/janvsec/ChatOLLM/actions/workflows/ci.yml/badge.svg)](https://github.com/janvsec/ChatOLLM/actions/workflows/ci.yml)
 
 A fast, local chat app for [Ollama](https://ollama.com). It works like the ChatGPT or Claude apps, but everything stays on your computer: the models, the server and your chat history.
 
@@ -46,8 +46,8 @@ This is an independent project. It is not made by or affiliated with Ollama.
 ## Getting started
 
 ```sh
-git clone https://github.com/janvsec/ollama-chat.git
-cd ollama-chat
+git clone https://github.com/janvsec/ChatOLLM.git
+cd ChatOLLM
 npm install
 npm start
 ```
@@ -78,7 +78,7 @@ Set these environment variables before starting:
 | --- | --- | --- |
 | `PORT` | `3737` | Port for the web page |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Where Ollama is running. Takes the same forms as Ollama itself: `host`, `host:port` or a full URL. `0.0.0.0` means this computer. |
-| `OLLAMA_CHAT_DATA` | `./data` | Folder for saved chats |
+| `CHATOLLM_DATA` | `./data` | Folder for saved chats |
 
 For example, in PowerShell:
 

@@ -1,5 +1,5 @@
 {
-  "name": "ollama-chat",
+  "name": "chatollm",
   "version": "1.1.0",
   "private": true,
   "description": "A fast, local chat app for Ollama with saved history, context from earlier chats and files, and no build step.",
@@ -10,13 +10,13 @@
     "local",
     "self-hosted"
   ],
-  "homepage": "https://github.com/janvsec/ollama-chat#readme",
+  "homepage": "https://github.com/janvsec/ChatOLLM#readme",
   "bugs": {
-    "url": "https://github.com/janvsec/ollama-chat/issues"
+    "url": "https://github.com/janvsec/ChatOLLM/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/janvsec/ollama-chat.git"
+    "url": "git+https://github.com/janvsec/ChatOLLM.git"
   },
   "license": "MIT",
   "type": "module",

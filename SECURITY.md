@@ -1,6 +1,6 @@
 # Security policy
 
-Ollama Chat is meant to run on your own computer. The server only listens on `127.0.0.1`, accepts requests only from `localhost` pages, and keeps chats in local files.
+ChatOLLM is meant to run on your own computer. The server only listens on `127.0.0.1`, accepts requests only from `localhost` pages, and keeps chats in local files.
 
 ## Supported versions
 

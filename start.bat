@@ -1,5 +1,5 @@
 @echo off
-title Ollama Chat
+title ChatOLLM
 cd /d "%~dp0"
 
 where node >nul 2>nul

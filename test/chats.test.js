@@ -10,7 +10,7 @@ const ID_B = 'bbbbbbbb-0000-4000-8000-000000000002';
 const ID_C = 'cccccccc-0000-4000-8000-000000000003';
 
 async function tempStore(t) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'ollama-chat-test-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'chatollm-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   return { dir, store: createChatStore(dir) };
 }
