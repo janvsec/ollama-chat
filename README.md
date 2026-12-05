@@ -1,8 +1,12 @@
 # Ollama Chat
 
+[![CI](https://github.com/janvsec/ollama-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/janvsec/ollama-chat/actions/workflows/ci.yml)
+
 A fast, local chat app for [Ollama](https://ollama.com). It works like the ChatGPT or Claude apps, but everything stays on your computer: the models, the server and your chat history.
 
 There is no build step, no account and no telemetry. The server is one small Node process with no runtime dependencies. The page is plain JavaScript.
+
+This is an independent project. It is not made by or affiliated with Ollama.
 
 ## Features
 
@@ -12,7 +16,7 @@ There is no build step, no account and no telemetry. The server is one small Nod
 - Pick any installed model for each chat. Models that can think get a **Think** toggle, and their reasoning sits in a block you can open and close.
 - **Stop** a reply (Esc), **regenerate** the last one, or **edit** any of your messages and send it again.
 - **Branch** from any answer into a new chat, keeping everything up to that point.
-- Each chat has its own **system prompt** (the sliders icon at the top right).
+- Each chat has its own **system prompt** (the page icon at the top right).
 - Each answer shows its speed and how long it took.
 
 **Context from your own history**
@@ -42,7 +46,7 @@ There is no build step, no account and no telemetry. The server is one small Nod
 ## Getting started
 
 ```sh
-git clone <this repo>
+git clone https://github.com/janvsec/ollama-chat.git
 cd ollama-chat
 npm install
 npm start
@@ -73,8 +77,14 @@ Set these environment variables before starting:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | `3737` | Port for the web page |
-| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Where Ollama is running |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Where Ollama is running. Takes the same forms as Ollama itself: `host`, `host:port` or a full URL. `0.0.0.0` means this computer. |
 | `OLLAMA_CHAT_DATA` | `./data` | Folder for saved chats |
+
+For example, in PowerShell:
+
+```powershell
+$env:PORT = 8080; npm start
+```
 
 ## Privacy and security
 
@@ -82,6 +92,9 @@ Set these environment variables before starting:
 - Requests must come from `localhost`, which blocks DNS-rebinding and cross-site requests from other web pages.
 - The page runs under a strict Content Security Policy. Model output is sanitized before it is shown, and remote images are not loaded.
 - Fonts and libraries are served from `node_modules`, so the app makes no requests to the internet.
+- There is no login. Do not put it on a network or behind a public proxy.
+
+Found a security problem? See [SECURITY.md](SECURITY.md) for how to report it privately.
 
 ## Development
 
